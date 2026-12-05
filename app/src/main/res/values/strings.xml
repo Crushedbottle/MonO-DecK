@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nothing Media Player</string>
+    <string name="widget_description">Dot-matrix media controls for any music app</string>
+    <string name="cd_open_player">Open music app</string>
+    <string name="cd_play_pause">Play or pause</string>
+    <string name="cd_previous">Previous track</string>
+    <string name="cd_next">Next track</string>
+    <string name="cd_progress">Playback progress</string>
+
+    <string name="setup_kicker">WIDGET SETUP</string>
+    <string name="setup_title">Nothing Media Player</string>
+    <string name="setup_intro">A dot-matrix media widget that works with any music app. Two quick steps.</string>
+    <string name="step1_label">01 / NOTIFICATION ACCESS</string>
+    <string name="step1_body">Lets the widget read the current track and control playback in Spotify, Amazon Music, YouTube Music and other players.</string>
+    <string name="btn_open_access">Open notification access</string>
+    <string name="btn_open_appinfo">Open App Info</string>
+    <string name="restricted_note">Installed from an APK and the toggle is greyed out? Tap App Info &gt; ⋮ &gt; Allow restricted settings, then come back and enable access.</string>
+    <string name="step2_label">02 / ADD THE WIDGET</string>
+    <string name="step2_body">Place the widget on your home screen with one tap, or long-press the home screen and pick it from Widgets.</string>
+    <string name="btn_pin_widget">Request Pin Widget</string>
+    <string name="badge_on">● ACCESS ENABLED</string>
+    <string name="badge_off">● ACCESS DISABLED</string>
+    <string name="pin_unsupported">Your launcher does not support pinning. Long-press the home screen and add the widget from Widgets.</string>
+</resources>

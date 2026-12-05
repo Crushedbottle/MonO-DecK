@@ -1,0 +1,145 @@
+package com.nothingmedia.widget
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.widget.RemoteViews
+import java.util.Locale
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+object WidgetUpdater {
+
+    const val ACTION_PLAY_PAUSE = "com.nothingmedia.widget.action.PLAY_PAUSE"
+    const val ACTION_PREV = "com.nothingmedia.widget.action.PREV"
+    const val ACTION_NEXT = "com.nothingmedia.widget.action.NEXT"
+
+    private const val GAP_DP = 6f
+    private const val SAFE_MARGIN_DP = 16f
+
+    private class Geo(val d: Int, val trackW: Int, val progW: Int)
+
+    private fun ids(context: Context, mgr: AppWidgetManager): IntArray =
+        mgr.getAppWidgetIds(ComponentName(context, MediaWidgetProvider::class.java))
+
+    /** All sizes derive from the widget's real dp size so circles stay 1:1 at any resize. */
+    private fun geometry(context: Context, options: Bundle): Geo {
+        val density = context.resources.displayMetrics.density
+        val land = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        var wDp = options.getInt(
+            if (land) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0
+        )
+        var hDp = options.getInt(
+            if (land) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0
+        )
+        if (wDp <= 0) wDp = 300
+        if (hDp <= 0) hDp = 120
+        val gap = (GAP_DP * density).roundToInt()
+        val availW = ((wDp - SAFE_MARGIN_DP) * density).toInt()
+        val availH = ((hDp - SAFE_MARGIN_DP) * density).toInt()
+        var d = (availH - gap) / 2
+        d = min(d, (availW * 0.27f).toInt())
+        d = max(d, (24 * density).toInt())
+        val trackW = max(d * 2, availW - gap - d)
+        val progW = max(d * 2, availW - 2 * d - 2 * gap)
+        return Geo(d, trackW, progW)
+    }
+
+    fun updateAll(context: Context) {
+        val app = context.applicationContext
+        val mgr = AppWidgetManager.getInstance(app)
+        val ids = ids(app, mgr)
+        if (ids.isEmpty()) return
+        val store = MediaStateStore(app)
+        val snap = store.snapshot()
+        val art = store.loadArt()
+        for (id in ids) mgr.updateAppWidget(id, build(app, snap, art, mgr.getAppWidgetOptions(id)))
+    }
+
+    fun updateOne(context: Context, id: Int) {
+        val app = context.applicationContext
+        val mgr = AppWidgetManager.getInstance(app)
+        val store = MediaStateStore(app)
+        mgr.updateAppWidget(id, build(app, store.snapshot(), store.loadArt(), mgr.getAppWidgetOptions(id)))
+    }
+
+    /** Cheap once-per-second update: only the progress pill is redrawn and merged in. */
+    fun updateProgress(context: Context) {
+        val app = context.applicationContext
+        val mgr = AppWidgetManager.getInstance(app)
+        val ids = ids(app, mgr)
+        if (ids.isEmpty()) return
+        val snap = MediaStateStore(app).snapshot()
+        val density = app.resources.displayMetrics.density
+        for (id in ids) {
+            val g = geometry(app, mgr.getAppWidgetOptions(id))
+            val rv = RemoteViews(app.packageName, R.layout.widget_media)
+            rv.setImageViewBitmap(R.id.img_progress, progressBitmap(snap, g, density))
+            mgr.partiallyUpdateAppWidget(id, rv)
+        }
+    }
+
+    private fun fmt(ms: Long): String {
+        val s = max(0L, ms / 1000L)
+        return String.format(Locale.US, "%02d:%02d", s / 60, s % 60)
+    }
+
+    private fun progressBitmap(snap: Snapshot, g: Geo, density: Float): Bitmap {
+        val dur = snap.durationMs
+        val pos = snap.position()
+        val frac = if (dur > 0) pos.toFloat() / dur else 0f
+        val total = if (dur > 0) fmt(dur) else "--:--"
+        return DotRenderer.progressPill(g.progW, g.d, density, frac, fmt(pos), total)
+    }
+
+    private fun build(context: Context, snap: Snapshot, art: Bitmap?, options: Bundle): RemoteViews {
+        val density = context.resources.displayMetrics.density
+        val g = geometry(context, options)
+        val rv = RemoteViews(context.packageName, R.layout.widget_media)
+
+        val hasTrack = snap.title.isNotBlank()
+        val locale = Locale.getDefault()
+        val appName = if (hasTrack) snap.appName.ifBlank { "Music" } else "Nothing"
+        val title = (if (hasTrack) snap.title else "Nothing playing").uppercase(locale)
+        val artist = (
+            if (hasTrack) snap.artist
+            else if (MediaSessions.isListenerEnabled(context)) "Play something"
+            else "Tap to set up"
+            ).uppercase(locale)
+
+        val navColor = if (snap.hasSession) DotRenderer.WHITE else DotRenderer.MUTED
+        val playIcon = if (snap.showsPause) DotRenderer.Icon.PAUSE else DotRenderer.Icon.PLAY
+
+        rv.setImageViewBitmap(
+            R.id.img_track,
+            DotRenderer.trackPill(g.trackW, g.d, density, appName, title, artist, art)
+        )
+        rv.setImageViewBitmap(R.id.img_play, DotRenderer.circleButton(g.d, density, playIcon, DotRenderer.WHITE))
+        rv.setImageViewBitmap(R.id.img_prev, DotRenderer.circleButton(g.d, density, DotRenderer.Icon.PREV, navColor))
+        rv.setImageViewBitmap(R.id.img_next, DotRenderer.circleButton(g.d, density, DotRenderer.Icon.NEXT, navColor))
+        rv.setImageViewBitmap(R.id.img_progress, progressBitmap(snap, g, density))
+
+        // taps
+        val launch = if (snap.pkg.isNotEmpty()) context.packageManager.getLaunchIntentForPackage(snap.pkg) else null
+        val trackIntent = (launch ?: Intent(context, MainActivity::class.java)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        rv.setOnClickPendingIntent(R.id.img_track, PendingIntent.getActivity(context, 10, trackIntent, piFlags))
+        rv.setOnClickPendingIntent(R.id.img_play, actionIntent(context, ACTION_PLAY_PAUSE, 11))
+        rv.setOnClickPendingIntent(R.id.img_prev, actionIntent(context, ACTION_PREV, 12))
+        rv.setOnClickPendingIntent(R.id.img_next, actionIntent(context, ACTION_NEXT, 13))
+        return rv
+    }
+
+    private fun actionIntent(context: Context, action: String, code: Int): PendingIntent {
+        val i = Intent(context, WidgetActionReceiver::class.java).setAction(action)
+        return PendingIntent.getBroadcast(context, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+}
