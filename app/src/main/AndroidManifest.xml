@@ -25,6 +25,7 @@
             </intent-filter>
         </activity>
 
+        <!-- Also receives the explicit PLAY_PAUSE / PREV / NEXT button broadcasts -->
         <receiver
             android:name=".MediaWidgetProvider"
             android:exported="true"
@@ -36,10 +37,6 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/media_widget_info" />
         </receiver>
-
-        <receiver
-            android:name=".WidgetActionReceiver"
-            android:exported="false" />
 
         <service
             android:name=".MediaListenerService"
