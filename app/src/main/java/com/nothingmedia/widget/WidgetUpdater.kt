@@ -20,6 +20,11 @@ object WidgetUpdater {
     const val ACTION_PREV = "com.nothingmedia.widget.action.PREV"
     const val ACTION_NEXT = "com.nothingmedia.widget.action.NEXT"
 
+    private const val REQ_TRACK = 100
+    private const val REQ_PLAY_PAUSE = 101
+    private const val REQ_PREV = 102
+    private const val REQ_NEXT = 103
+
     private const val GAP_DP = 6f
     private const val SAFE_MARGIN_DP = 16f
 
@@ -69,7 +74,10 @@ object WidgetUpdater {
         mgr.updateAppWidget(id, build(app, store.snapshot(), store.loadArt(), mgr.getAppWidgetOptions(id)))
     }
 
-    /** Cheap once-per-second update: only the progress pill is redrawn and merged in. */
+    /**
+     * Once-per-second update: only the progress pill is redrawn and merged in, but ALL four
+     * click listeners are re-attached every time so they can never be lost.
+     */
     fun updateProgress(context: Context) {
         val app = context.applicationContext
         val mgr = AppWidgetManager.getInstance(app)
@@ -81,6 +89,7 @@ object WidgetUpdater {
             val g = geometry(app, mgr.getAppWidgetOptions(id))
             val rv = RemoteViews(app.packageName, R.layout.widget_media)
             rv.setImageViewBitmap(R.id.img_progress, progressBitmap(snap, g, density))
+            bindClicks(app, rv, snap.pkg)
             mgr.partiallyUpdateAppWidget(id, rv)
         }
     }
@@ -125,21 +134,34 @@ object WidgetUpdater {
         rv.setImageViewBitmap(R.id.img_next, DotRenderer.circleButton(g.d, density, DotRenderer.Icon.NEXT, navColor))
         rv.setImageViewBitmap(R.id.img_progress, progressBitmap(snap, g, density))
 
-        // taps
-        val launch = if (snap.pkg.isNotEmpty()) context.packageManager.getLaunchIntentForPackage(snap.pkg) else null
-        val trackIntent = (launch ?: Intent(context, MainActivity::class.java)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        rv.setOnClickPendingIntent(R.id.img_track, PendingIntent.getActivity(context, 10, trackIntent, piFlags))
-        rv.setOnClickPendingIntent(R.id.img_play, actionIntent(context, ACTION_PLAY_PAUSE, 11))
-        rv.setOnClickPendingIntent(R.id.img_prev, actionIntent(context, ACTION_PREV, 12))
-        rv.setOnClickPendingIntent(R.id.img_next, actionIntent(context, ACTION_NEXT, 13))
+        bindClicks(context, rv, snap.pkg)
         return rv
     }
 
-    private fun actionIntent(context: Context, action: String, code: Int): PendingIntent {
-        val i = Intent(context, WidgetActionReceiver::class.java).setAction(action)
-        return PendingIntent.getBroadcast(context, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    /** Attaches the click action of all 4 interactive views. Called on every single update. */
+    private fun bindClicks(context: Context, rv: RemoteViews, pkg: String) {
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+
+        val launch = if (pkg.isNotEmpty()) context.packageManager.getLaunchIntentForPackage(pkg) else null
+        val trackIntent = (launch ?: Intent(context, MainActivity::class.java)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        rv.setOnClickPendingIntent(R.id.img_track, PendingIntent.getActivity(context, REQ_TRACK, trackIntent, flags))
+        rv.setOnClickPendingIntent(R.id.img_play, controlIntent(context, ACTION_PLAY_PAUSE, REQ_PLAY_PAUSE))
+        rv.setOnClickPendingIntent(R.id.img_prev, controlIntent(context, ACTION_PREV, REQ_PREV))
+        rv.setOnClickPendingIntent(R.id.img_next, controlIntent(context, ACTION_NEXT, REQ_NEXT))
+    }
+
+    /** Explicit broadcast to the widget provider itself. */
+    private fun controlIntent(context: Context, action: String, requestCode: Int): PendingIntent {
+        val intent = Intent(context, MediaWidgetProvider::class.java).apply {
+            this.action = action
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 }
