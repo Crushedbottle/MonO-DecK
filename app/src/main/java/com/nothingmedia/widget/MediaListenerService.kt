@@ -32,6 +32,7 @@ class MediaListenerService : NotificationListenerService() {
 
     @Volatile private var controllers: List<MediaController> = emptyList()
     @Volatile private var connected = false
+    @Volatile private var lastWidgetKey: String? = null
     private var sessionManager: MediaSessionManager? = null
     private var screenReceiverRegistered = false
 
@@ -71,6 +72,7 @@ class MediaListenerService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         connected = true
+        lastWidgetKey = null // force one full refresh after (re)connecting
         val comp = ComponentName(this, MediaListenerService::class.java)
         try {
             val msm = getSystemService(MediaSessionManager::class.java)
@@ -92,6 +94,7 @@ class MediaListenerService : NotificationListenerService() {
         unbindControllers()
         mainHandler.removeCallbacks(ticker)
         store.markStopped()
+        lastWidgetKey = null
         WidgetUpdater.updateAll(this)
         try {
             NotificationListenerService.requestRebind(ComponentName(this, MediaListenerService::class.java))
@@ -181,7 +184,17 @@ class MediaListenerService : NotificationListenerService() {
             val speed = ps?.playbackSpeed ?: 1f
             store.savePlayback(state, pos, ts, speed, true)
         }
-        WidgetUpdater.updateAll(this)
+
+        // Full update only when what the TextViews/art show has changed (restarts the marquee);
+        // otherwise a partial update that leaves title/artist untouched.
+        val snap = store.snapshot()
+        val widgetKey = "${snap.title}|${snap.artist}|${snap.pkg}|${snap.appName}|${store.artKey}"
+        if (widgetKey != lastWidgetKey) {
+            lastWidgetKey = widgetKey
+            WidgetUpdater.updateAll(this)
+        } else {
+            WidgetUpdater.updatePlayback(this)
+        }
         mainHandler.post { updateTicker() }
     }
 
